@@ -1,4 +1,4 @@
-const CACHE = 'wp-v9';
+const CACHE = 'wp-v10';
 const CDN_CACHE = 'wp-cdn-v1';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'logic.js', 'sync.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 

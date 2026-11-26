@@ -28,7 +28,7 @@
       { n: '吃到飽', p: 700 }, { n: '無線耳機', p: 7500 }, { n: '新手機', p: 30000 }, { n: '日本來回機票', p: 12000 },
     ],
     meeting: { n: 5, hourly: 0, start: null, acc: 0 },
-    ui: { tab: 'today', month: '', lv: { type: 'bereave', from: '', to: '' } },
+    ui: { tab: 'today', month: '', lv: { type: 'bereave', from: '', to: '', hours: '', t1: '', t2: '' } },
   });
   const isObj = o => o && typeof o === 'object' && !Array.isArray(o);
   function merge(base, src) {
@@ -89,11 +89,12 @@
   }
   function monthCounts(y, m, now) {
     const x = X(), today = L.startOfDay(now), done0 = todayDone(now);
-    const o = { work: 0, done: 0, annual: 0, other: 0, by: {}, ot: 0, otPay: 0, expect: 0, holWk: 0 };
+    const o = { work: 0, done: 0, annual: 0, other: 0, by: {}, partBy: {}, ot: 0, otPay: 0, expect: 0, holWk: 0 };
     const last = new Date(y, m + 1, 0).getDate();
     for (let i = 1; i <= last; i++) {
       const d = new Date(y, m, i), info = L.dayInfo(d, x);
       if (info.type === 'work') { o.work++; if (d < today || (d.getTime() === today.getTime() && done0)) o.done++; }
+      if (info.part) o.partBy[info.part.t] = (o.partBy[info.part.t] || 0) + info.part.h;   // 只請幾小時的假，另外統計小時數
       if (L.LEAVE[info.type]) {
         o.by[info.type] = (o.by[info.type] || 0) + 1;
         if (info.type === 'annual') o.annual++; else o.other++;
@@ -118,6 +119,7 @@
     }
     return { total, done, left: total - done };
   }
+  const fmtN = n => String(+(+n).toFixed(2));          // 4.50 → 4.5、2.00 → 2
   const fmtDur = s => (s < 60 ? `${Math.round(s)} 秒` : `${Math.floor(s / 60)} 分 ${Math.round(s % 60)} 秒`);
   function poopStats(filter) {
     const a = S.poop.log.filter(filter);
@@ -137,6 +139,7 @@
     if (info.type === 'work') {
       pct = L.workedAt(sec, cfg) / tw * 100;
       status = { before: '還沒上班', working: '上班中 💼', lunch: '午休中 🍱', after: '已下班 🎉' }[ph];
+      if (info.part) status += `・${L.LEAVE[info.part.t].name} ${fmtN(info.part.h)} 小時`;
       if (ph !== 'after') left = L.clock(w.e - sec);
     } else if (info.type === 'pre') { status = '到職前'; }
     else { status = info.type === 'off' && info.isHol ? `國定假日 🎌 ${info.name}` : L.LEAVE[info.type] ? `今天${L.LEAVE[info.type].name} 🏖️` : '今天休息 😴'; pct = info.type === 'off' ? 0 : 100; }
@@ -225,7 +228,7 @@
     let leaveTxt = '—', leaveSub = '';
     if (lp) {
       if (lp.entitled === 0) { leaveTxt = '未滿半年'; leaveSub = `${L.ymd(lp.next.date)} 起有 ${lp.next.days} 天`; }
-      else { leaveTxt = `剩 ${lp.remaining} 天`; leaveSub = `本期共 ${lp.entitled} 天，已排 ${lp.used} 天`; }
+      else { leaveTxt = `剩 ${fmtN(lp.remaining)} 天`; leaveSub = `本期共 ${lp.entitled} 天，已排 ${fmtN(lp.used)} 天`; }
     }
     h += `<section class="card"><h2>🗓️ 資歷</h2>
       <div class="big blue">${hi ? `第 ${hi.day}<small>天</small>` : '—'}</div>
@@ -289,10 +292,10 @@
       const d = new Date(y, m, i), info = L.dayInfo(d, x), isToday = d.getTime() === today.getTime();
       const done = info.type === 'work' && (d < today || (isToday && d0));
       let t = '';
-      if (info.type === 'work') t = done ? '✓' : '';
+      if (info.type === 'work') t = info.part ? `${L.LEAVE[info.part.t].name.slice(0, 1)}${fmtN(info.part.h)}h` : done ? '✓' : '';
       else if (L.LEAVE[info.type]) t = L.LEAVE[info.type].name;
       else if (info.isHol) t = info.name || '假日';
-      cells += `<button class="day ${info.type}${done ? ' done' : ''}${isToday ? ' today' : ''}${info.isHol && info.type === 'off' ? ' hol' : ''}${d.getDay() % 6 === 0 ? ' we' : ''}" data-act="day" data-ds="${info.ds}">
+      cells += `<button class="day ${info.type}${done ? ' done' : ''}${info.part ? ' part' : ''}${isToday ? ' today' : ''}${info.isHol && info.type === 'off' ? ' hol' : ''}${d.getDay() % 6 === 0 ? ' we' : ''}" data-act="day" data-ds="${info.ds}">
         ${info.ot > 0 ? `<span class="ot">+${info.ot}h</span>` : ''}<span class="n">${i}</span><span class="t">${t}</span></button>`;
     }
     const nowM = now.getFullYear() * 12 + now.getMonth() === y * 12 + m;
@@ -313,7 +316,8 @@
       <div class="card" style="margin-top:14px"><h2>📊 ${m + 1} 月統計</h2>
         <div class="kv3"><div><div class="lbl">上班日</div><div class="mid">${mc.work} 天</div></div>
         <div><div class="lbl">已上 / 剩餘</div><div class="mid">${mc.done} / ${mc.work - mc.done}</div></div>
-        <div><div class="lbl">特休 / 其他假</div><div class="mid">${mc.annual} / ${mc.other}</div>${mc.other ? `<div class="sub">${Object.entries(mc.by).filter(([k]) => k !== 'annual').map(([k, n]) => `${L.LEAVE[k].name} ${n}`).join('、')}</div>` : ''}</div></div>
+        <div><div class="lbl">特休 / 其他假</div><div class="mid">${mc.annual} / ${mc.other}</div>${mc.other ? `<div class="sub">${Object.entries(mc.by).filter(([k]) => k !== 'annual').map(([k, n]) => `${L.LEAVE[k].name} ${n}`).join('、')}</div>` : ''}
+          ${Object.keys(mc.partBy).length ? `<div class="sub">另請時數：${Object.entries(mc.partBy).map(([k, h]) => `${L.LEAVE[k].name} ${fmtN(h)} 小時`).join('、')}</div>` : ''}</div></div>
         <div class="kv2"><div><div class="lbl">加班時數</div><div class="mid">${mc.ot} 小時</div></div>
         <div><div class="lbl">加班費估算</div><div class="mid">${S.cfg.salary > 0 ? M(mc.otPay) : '—'}</div></div></div>
         <div class="kv2"><div><div class="lbl">本月預估實拿（固定＋津貼，不含加班費）</div><div class="mid">${S.cfg.salary > 0 ? M(mc.expect) : '—'}</div></div>
@@ -331,6 +335,12 @@
     else {
       const types = [['work', '上班'], ['off', '休息'], ...Object.entries(L.LEAVE).map(([k, v]) => [k, v.name])];
       body = `<div class="seg">${types.map(([k, n]) => `<button class="${info.type === k ? 'on' : ''}" data-act="setType" data-t="${k}">${n}</button>`).join('')}</div>
+        ${(info.type === 'work' && info.regular) || info.part ? `<div class="hr"></div>
+        <div class="lbl" style="margin-bottom:6px">只請幾個小時${info.part ? `（目前：${L.LEAVE[info.part.t].name} ${fmtN(info.part.h)} 小時，其餘照常上班）` : ''}</div>
+        <div class="row"><label class="field"><span>假別</span><select id="pt-type">${Object.entries(L.LEAVE).map(([k, v]) => `<option value="${k}" ${(info.part ? info.part.t : 'personal') === k ? 'selected' : ''}>${v.name}</option>`).join('')}</select></label>
+          <label class="field"><span>請幾小時（一天 ${fmtN(L.dayHours(S.cfg))} 小時）</span><input id="pt-h" type="number" min="0.5" max="${fmtN(L.dayHours(S.cfg))}" step="0.5" inputmode="decimal" value="${info.part ? fmtN(info.part.h) : ''}" placeholder="例如 4.5"></label></div>
+        <div class="row" style="margin-top:8px"><label class="field"><span>或填時段（自動扣午休）</span><span class="row" style="gap:6px;flex-wrap:nowrap"><input id="pt-t1" type="time" aria-label="請假開始"><span>～</span><input id="pt-t2" type="time" aria-label="請假結束"></span></label>
+          <button class="btn primary" data-act="partApply" style="align-self:flex-end">登記</button></div>` : ''}
         <div class="row" style="margin-top:14px"><label class="field"><span>加班時數（小時）</span><input type="number" min="0" max="12" step="0.5" inputmode="decimal" data-ot="${ds}" value="${info.ot || ''}" placeholder="0"></label></div>
         <p class="hint" style="margin-top:8px">${info.isHol ? '這天在國定假日清單裡。' : info.regular ? '預設上班日。' : '預設休息日。'}${info.ov ? '（目前是手動修改過的）' : ''}</p>`;
     }
@@ -358,26 +368,46 @@
   }
   function leaveCard() {
     const x = X(), lv = S.ui.lv, ratioTxt = k => { const r = L.leaveRatio(k, S.cfg); return r >= 1 ? '薪水照給' : r > 0 ? '半薪' : '不給薪'; };
-    const dates = Object.keys(S.overrides).filter(ds => L.LEAVE[S.overrides[ds]]).sort();
-    const groups = [], total = {};
+    const H = L.dayHours(S.cfg);
+    const dates = Object.keys(S.overrides).filter(ds => L.LEAVE[L.parseOv(S.overrides[ds]).type]).sort();
+    const groups = [], total = {}, totalH = {};
     for (const ds of dates) {
-      const t = S.overrides[ds], g = groups[groups.length - 1];
-      total[t] = (total[t] || 0) + 1;
-      if (g && g.t === t && nextSched(g.last, x) === ds) { g.last = ds; g.n++; } else groups.push({ t, first: ds, last: ds, n: 1 });
+      const raw = S.overrides[ds], po = L.parseOv(raw), isPart = po.h > 0 && po.h < H - 1e-9, g = groups[groups.length - 1];
+      if (isPart) totalH[po.type] = (totalH[po.type] || 0) + po.h; else total[po.type] = (total[po.type] || 0) + 1;
+      if (g && g.t === raw && nextSched(g.last, x) === ds) { g.last = ds; g.n++; } else groups.push({ t: raw, type: po.type, h: isPart ? po.h : 0, first: ds, last: ds, n: 1 });
     }
+    const sumTxt = [...Object.entries(total).map(([k, n]) => `${L.LEAVE[k].name} ${n} 天`), ...Object.entries(totalH).map(([k, h]) => `${L.LEAVE[k].name} ${fmtN(h)} 小時`)].join('、');
     const opts = Object.entries(L.LEAVE).map(([k, v]) => `<option value="${k}" ${lv.type === k ? 'selected' : ''}>${v.name}（${ratioTxt(k)}）</option>`).join('');
     return `<div class="card" style="margin-top:14px"><h2>🗒️ 登記請假</h2>
       <div class="row"><label class="field"><span>假別</span><select data-path="ui.lv.type">${opts}</select></label>
         <label class="field"><span>從</span><input type="date" data-path="ui.lv.from" value="${esc(lv.from)}"></label>
         <label class="field"><span>到（同一天可留空）</span><input type="date" data-path="ui.lv.to" value="${esc(lv.to)}"></label></div>
+      <div class="row" style="margin-top:12px"><label class="field"><span>請幾小時（空白＝整天；一天 ${fmtN(H)} 小時）</span><input type="number" min="0.5" max="${fmtN(H)}" step="0.5" inputmode="decimal" data-path="ui.lv.hours" value="${esc(lv.hours || '')}" placeholder="例如 4.5"></label>
+        <label class="field"><span>或填請假時段（自動扣午休算小時）</span><span class="row" style="gap:6px;flex-wrap:nowrap"><input type="time" data-path="ui.lv.t1" value="${esc(lv.t1 || '')}" aria-label="請假開始"><span>～</span><input type="time" data-path="ui.lv.t2" value="${esc(lv.t2 || '')}" aria-label="請假結束"></span></label></div>
+      ${lv.t1 && lv.t2 ? `<p class="hint" style="margin-top:6px">${esc(lv.t1)}～${esc(lv.t2)} ＝ <b>${fmtN(L.rangeHours(S.cfg, lv.t1, lv.t2))}</b> 小時（上班時間 ${esc(S.cfg.start)}～${esc(S.cfg.end)}，午休不算）</p>` : ''}
       <div class="row" style="margin-top:12px"><button class="btn primary" data-act="lvApply">登記</button>
         <span class="hint">只會填「預定要上班」的日子，週末與國定假日自動略過；個別日子可到上方日曆點開修改。</span></div>
       <div class="hr"></div>
-      <div class="lbl" style="margin-bottom:6px">請假紀錄${dates.length ? '：' + Object.entries(total).map(([k, n]) => `${L.LEAVE[k].name} ${n} 天`).join('、') : ''}</div>
-      <div class="list">${groups.slice().reverse().map(g => `<div><div class="grow"><span class="pill ${g.t === 'annual' ? 'gold' : g.t === 'sick' || g.t === 'personal' ? 'pink' : ''}">${L.LEAVE[g.t].name}</span>
-        <b style="margin-left:8px">${mdOf(g.first)}${g.first !== g.last ? '–' + mdOf(g.last) : ''}</b> <span class="hint">${g.first.slice(0, 4)} · ${g.n} 天 · ${ratioTxt(g.t)}、無津貼</span></div>
+      <div class="lbl" style="margin-bottom:6px">請假紀錄${sumTxt ? '：' + sumTxt : ''}</div>
+      <div class="list">${groups.slice().reverse().map(g => `<div><div class="grow"><span class="pill ${g.type === 'annual' ? 'gold' : g.type === 'sick' || g.type === 'personal' ? 'pink' : ''}">${L.LEAVE[g.type].name}</span>
+        <b style="margin-left:8px">${mdOf(g.first)}${g.first !== g.last ? '–' + mdOf(g.last) : ''}</b> <span class="hint">${g.first.slice(0, 4)} · ${g.h ? `${fmtN(g.h)} 小時${g.n > 1 ? ' × ' + g.n + ' 天' : ''} · ${ratioTxt(g.type)}、津貼按上班時數` : `${g.n} 天 · ${ratioTxt(g.type)}、無津貼`}</span></div>
         <button class="x" data-act="lvDel" data-first="${g.first}" data-last="${g.last}" data-t="${g.t}" aria-label="刪除">✕</button></div>`).join('') || '<p class="hint">還沒有請假紀錄。</p>'}</div>
-      <p class="hint" style="margin-top:10px">喪假依勞工請假規則是「工資照給」；病假（普通傷病假一年 30 日內）半薪；事假不給薪。特休只有選「特休」才會計入特休用量。事假與病假的扣薪是估算（固定月薪 ÷ 當月領薪日數），公司若用月薪 ÷ 30 計算會有些許出入。</p></div>`;
+      <p class="hint" style="margin-top:10px">喪假依勞工請假規則是「工資照給」；病假（普通傷病假一年 30 日內）半薪；事假不給薪。特休只有選「特休」才會計入特休用量。只請幾小時的假，薪水＝上班的時數照給＋請假的時數依假別計算，出勤津貼按實際上班的比例給。事假與病假的扣薪是估算（固定月薪 ÷ 當月領薪日數），公司若用月薪 ÷ 30 計算會有些許出入。</p></div>`;
+  }
+  /** 由「小時」或「時段」讀出請假時數：{ h } 部分時數｜{ whole:true } 整天｜{ blank:true } 沒填｜{ err } 填錯 */
+  function readHours(hStr, t1, t2) {
+    const H = L.dayHours(S.cfg);
+    let h;
+    if (t1 || t2) {
+      h = L.rangeHours(S.cfg, t1, t2);
+      if (!(h > 0)) return { err: '請假時段要兩格都填，落在上班時間內、結束晚於開始（午休不算時數）' };
+    } else if (String(hStr == null ? '' : hStr).trim() === '') return { blank: true };
+    else {
+      h = parseFloat(hStr);
+      if (!(h > 0)) return { err: '請假小時數要大於 0' };
+      h = Math.round(h * 100) / 100;
+    }
+    return h >= H - 1e-9 ? { whole: true } : { h };
   }
 
   /* ───────── 分頁：年終 ───────── */
@@ -673,6 +703,9 @@ create policy "workpulse own row" on public.workpulse
       const lv = S.ui.lv, from = L.parse(lv.from), to = L.parse(lv.to || lv.from);
       if (!from || !to || to < from) { toast('請選好起訖日期（結束日不能早於開始日）'); return; }
       if (L.diffDays(from, to) > 120) { toast('一次最多登記 120 天'); return; }
+      const hr = readHours(lv.hours, lv.t1, lv.t2);
+      if (hr.err) { toast(hr.err); return; }
+      const val = hr.h ? L.mkOv(lv.type, hr.h) : lv.type;          // 沒填小時＝整天
       const x = X(); let n = 0, skippedExtra = 0;
       for (let d = from; d <= to; d = L.addDays(d, 1)) {
         const info = L.dayInfo(d, x);
@@ -681,13 +714,23 @@ create policy "workpulse own row" on public.workpulse
           if (info.isHol && !L.HOLIDAYS[info.ds] && (S.cfg.workdays || []).includes(d.getDay())) skippedExtra++;
           continue;
         }
-        S.overrides[info.ds] = lv.type; n++;
+        S.overrides[info.ds] = val; n++;
       }
       if (skippedExtra) toast(`有 ${skippedExtra} 天在「設定 → 額外休息日」裡被略過；要登記請先到設定刪掉那幾行，或直接在日曆點那天改假別`);
       if (!n) { if (!skippedExtra) toast('這段期間沒有「預定要上班」的日子，沒有登記任何天數'); return; }
       S.ui.month = `${from.getFullYear()}-${pad(from.getMonth() + 1)}`;
-      lv.from = ''; lv.to = ''; save(); render(true);
-      if (!skippedExtra) toast(`已登記 ${n} 天${L.LEAVE[lv.type].name}`);
+      lv.from = ''; lv.to = ''; lv.hours = ''; lv.t1 = ''; lv.t2 = ''; save(); render(true);
+      if (!skippedExtra) toast(hr.h ? `已登記 ${n} 天，每天${L.LEAVE[lv.type].name} ${fmtN(hr.h)} 小時` : `已登記 ${n} 天${L.LEAVE[lv.type].name}`);
+    },
+    partApply() {
+      if (!sheetDs) return;
+      const hr = readHours($('#pt-h').value, $('#pt-t1').value, $('#pt-t2').value);
+      if (hr.err) { toast(hr.err); return; }
+      if (hr.blank) { toast('請填請假小時數，或填請假時段（整天請假請按上面的假別）'); return; }
+      const type = $('#pt-type').value;
+      S.overrides[sheetDs] = hr.h ? L.mkOv(type, hr.h) : type;
+      save(); render(true); openSheet(sheetDs);
+      toast(hr.h ? `${L.LEAVE[type].name} ${fmtN(hr.h)} 小時` : `已改成整天${L.LEAVE[type].name}`);
     },
     lvDel(b) {
       const a = b.dataset.first, z = b.dataset.last;

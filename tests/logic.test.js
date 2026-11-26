@@ -187,6 +187,40 @@ t('颱風假：薪水可設照給或不給薪，都沒有津貼', () => {
   assert.equal(L.leaveRatio('sick', {}), 0.5);
 });
 
+t('只請幾小時的假：事假 13:00~17:30 ＝ 4.5 小時，薪水與津貼按上班比例', () => {
+  const S = base(); S.cfg.salary = 40000; S.cfg.allowance = 135;       // 09:00~18:00、午休 12~13，一天 8 小時
+  assert.equal(L.dayHours(S.cfg), 8);
+  assert.equal(L.rangeHours(S.cfg, '13:00', '17:30'), 4.5);
+  assert.equal(L.rangeHours(S.cfg, '11:00', '14:00'), 2);              // 午休那 1 小時不算
+  assert.equal(L.rangeHours(S.cfg, '07:00', '10:00'), 1);              // 超出上班時間的部分不算
+  assert.equal(L.rangeHours(S.cfg, '15:00', '14:00'), 0);              // 顛倒
+  assert.equal(L.rangeHours(S.cfg, '', '14:00'), 0);
+  assert.equal(L.mkOv('personal', 4.5), 'personal:4.5'); assert.equal(L.mkOv('personal', 0), 'personal');
+  assert.deepEqual(L.parseOv('personal:4.5'), { type: 'personal', h: 4.5 });
+  assert.deepEqual(L.parseOv('annual'), { type: 'annual', h: 0 });
+  S.overrides['2026-11-27'] = 'personal:4.5';                          // 週五
+  const x = X(S), info = L.dayInfo(new Date(2026, 10, 27), x);
+  assert.equal(info.type, 'work');                                     // 還是有去上班
+  assert.deepEqual(info.part, { t: 'personal', h: 4.5 });
+  assert.equal(info.ov, true);
+  const dp = 40000 / 21, r = 3.5 / 8;                                   // 上班 3.5 小時照給，事假 4.5 小時不給薪
+  const e = L.earnings(new Date(2026, 10, 27, 18, 0, 0), x);
+  assert.ok(Math.abs(e.today - (dp * r + 135 * r)) < 1e-6, `${e.today}`);
+  // 病假半薪：3.5 小時全薪 + 4.5 小時半薪；津貼仍只算上班的 3.5 小時
+  S.overrides['2026-11-27'] = 'sick:4.5';
+  assert.ok(Math.abs(L.earnings(new Date(2026, 10, 27, 18, 0, 0), X(S)).today - (dp * (3.5 / 8 + 4.5 / 8 * 0.5) + 135 * r)) < 1e-6);
+  // 整天（>= 一天）當作整天請假；週末上的「部分請假」不成立
+  S.overrides['2026-11-27'] = 'personal:8'; assert.equal(L.dayInfo(new Date(2026, 10, 27), X(S)).type, 'personal');
+  S.overrides['2026-11-28'] = 'personal:4'; assert.equal(L.dayInfo(new Date(2026, 10, 28), X(S)).type, 'off');
+});
+
+t('只請幾小時的特休：按比例計入特休用量', () => {
+  const S = base(); S.overrides['2026-12-01'] = 'annual'; S.overrides['2026-12-02'] = 'annual:4'; S.overrides['2026-12-03'] = 'personal:4';
+  const lp = L.leavePeriod(new Date(2026, 11, 10), X(S));           // 到職 2026-05-18，11/18 起滿半年有 3 天
+  assert.equal(lp.used, 1.5);
+  assert.equal(lp.remaining, 1.5);
+});
+
 t('額外休息日可帶名稱', () => {
   const r = L.parseHolidayLines('2026-12-24 公司尾牙\n2027/1/4\n壞資料\n2026-02-30 不存在');
   assert.deepEqual(r.dates, ['2026-12-24', '2027-01-04']);

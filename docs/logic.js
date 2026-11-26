@@ -92,14 +92,35 @@
     typhoon: { name: '颱風假', ratio: 1 },        // 薪水依公司規定，設定裡可選照給／不給薪（cfg.typhoonPaid）
   };
   const leaveRatio = (type, cfg) => (type === 'typhoon' ? (cfg.typhoonPaid === false ? 0 : 1) : LEAVE[type] ? LEAVE[type].ratio : 1);
-  /** type: work 上班 / off 休息 / LEAVE 裡的各種假 / pre 到職前 */
+  /** 一天的標準工時（小時，扣午休）；部分時數請假以它為「一整天」 */
+  const dayHours = cfg => totalWork(cfg) / 3600;
+  /** overrides 的值：'personal' 整天，或 'personal:4.5' 只請 4.5 小時（其餘時間照常上班） */
+  function parseOv(v) {
+    const m = /^([a-z]+):(\d+(?:\.\d+)?)$/.exec(v || '');
+    return m && LEAVE[m[1]] ? { type: m[1], h: +m[2] } : { type: v || '', h: 0 };
+  }
+  const mkOv = (type, h) => (h > 0 ? `${type}:${+(+h).toFixed(2)}` : type);
+  /** 請假時段（'13:00'～'17:30'）落在上班時間內、扣掉午休後的小時數 */
+  function rangeHours(cfg, from, to) {
+    if (!/^\d{1,2}:\d{2}$/.test(from || '') || !/^\d{1,2}:\d{2}$/.test(to || '')) return 0;
+    const w = win(cfg), a = clamp(hm(from), w.s, w.e), b = clamp(hm(to), w.s, w.e);
+    if (b <= a) return 0;
+    const lunch = Math.max(0, Math.min(b, w.le) - Math.max(a, w.ls));
+    return Math.round((b - a - lunch) / 1800) / 2;      // 以 0.5 小時為單位
+  }
+  /** type: work 上班 / off 休息 / LEAVE 裡的各種假 / pre 到職前
+   *  part：上班日只請了一部分時數 → type 仍是 work（有去上班），part = { t 假別, h 小時 } */
   function dayInfo(d, X, ignoreHire) {
     const ds = ymd(d);
-    if (!ignoreHire && X.hire && d < X.hire) return { ds, type: 'pre', regular: false, isHol: false, ov: false, ot: 0 };
-    const ov = X.S.overrides[ds] || null;
+    if (!ignoreHire && X.hire && d < X.hire) return { ds, type: 'pre', regular: false, isHol: false, ov: false, ot: 0, part: null };
+    const raw = X.S.overrides[ds] || null, po = parseOv(raw);
     const isHol = X.hol.has(ds);
     const regular = (X.cfg.workdays || []).includes(d.getDay()) && !isHol;
-    return { ds, type: ov || (regular ? 'work' : 'off'), regular, isHol, name: X.holName[ds] || '', ov: !!ov, ot: +X.S.ot[ds] || 0 };
+    let type, part = null;
+    if (po.h > 0 && po.h < dayHours(X.cfg) - 1e-9) {
+      if (regular) { part = { t: po.type, h: po.h }; type = 'work'; } else type = 'off';
+    } else type = po.type || (regular ? 'work' : 'off');
+    return { ds, type, regular, isHol, name: X.holName[ds] || '', ov: !!raw, ot: +X.S.ot[ds] || 0, part };
   }
   function countType(from, to, X, types) {
     let n = 0;
@@ -132,12 +153,16 @@
       const k = d.getFullYear() * 12 + d.getMonth();
       return cache[k] !== undefined ? cache[k] : (cache[k] = dailyPay(d.getFullYear(), d.getMonth(), X));
     };
+    const H = dayHours(X.cfg);
     const parts = d => {
-      const t = dayInfo(d, X).type;
+      const info = dayInfo(d, X), t = info.type, pt = info.part;
       if (t === 'off' || t === 'pre') return [0, 0];
-      const al = t === 'work' ? allowanceOf(X.cfg) : 0;          // 出勤津貼只有「上班」那天才有
-      const r = t === 'work' ? 1 : leaveRatio(t, X.cfg);   // 各種假的薪水比例
-      if (d.getTime() === today.getTime()) return t === 'work' ? [dpay(d) * frac, al * frac] : [dpay(d) * r, 0];
+      // 部分時數請假：有上班的時數照上班算，請假的時數乘上該假別的薪水比例；津貼按實際上班的比例給
+      const wf = pt ? (H - pt.h) / H : 1;
+      const al = t === 'work' ? allowanceOf(X.cfg) * wf : 0;     // 出勤津貼只有「上班」那天才有
+      const r = pt ? wf + (pt.h / H) * leaveRatio(pt.t, X.cfg)
+        : t === 'work' ? 1 : leaveRatio(t, X.cfg);               // 各種假的薪水比例
+      if (d.getTime() === today.getTime()) return t === 'work' ? [dpay(d) * r * frac, al * frac] : [dpay(d) * r, 0];
       return d < today ? [dpay(d) * r, al] : [0, 0];
     };
     return { today, parts, done: sec >= win(X.cfg).e };
@@ -241,15 +266,18 @@
     else { const y = Math.floor(m / 12); start = addMonths(X.hire, 12 * y); end = addMonths(X.hire, 12 * (y + 1)); }
     let used = 0;
     if (start) {
+      const H = dayHours(X.cfg);
       for (const ds of Object.keys(X.S.overrides)) {
-        if (X.S.overrides[ds] !== 'annual') continue;
+        const po = parseOv(X.S.overrides[ds]);
+        if (po.type !== 'annual') continue;
         const d = parse(ds);
-        if (d && d >= start && d < end) used++;
+        if (d && d >= start && d < end) used += po.h > 0 && po.h < H ? po.h / H : 1;   // 只休幾小時的特休按比例算
       }
+      used = Math.round(used * 100) / 100;
     }
     const nextY = Math.max(1, Math.floor(m / 12) + 1);
     return {
-      entitled, used, remaining: Math.max(0, entitled - used), start, end,
+      entitled, used, remaining: Math.max(0, Math.round((entitled - used) * 100) / 100), start, end,
       next: m < 6 ? { date: addMonths(X.hire, 6), days: 3 }
                   : { date: addMonths(X.hire, 12 * nextY), days: leaveEntitlement(12 * nextY) },
     };
@@ -366,7 +394,7 @@
 
   const api = {
     pad, ymd, parse, startOfDay, addDays, diffDays, addMonths, hm, win, totalWork, workedAt, phase,
-    HOLIDAYS, LEAVE, leaveRatio, parseHolidayLines, mkCtx, dayInfo, countType, monthPayDays, dailyPay, allowanceOf, ratePerSec, otSalary, earner, earnings, otKind, payMoment, monthlyReport, fullMonths, hireInfo,
+    HOLIDAYS, LEAVE, leaveRatio, dayHours, parseOv, mkOv, rangeHours, parseHolidayLines, mkCtx, dayInfo, countType, monthPayDays, dailyPay, allowanceOf, ratePerSec, otSalary, earner, earnings, otKind, payMoment, monthlyReport, fullMonths, hireInfo,
     workedDays, leaveEntitlement, leavePeriod, otPay, countdown, bonusEstimate, nextPayday,
     money, clock, humanWork, parseHolidays,
   };

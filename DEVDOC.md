@@ -25,7 +25,7 @@ tools/make_icon.py    Pillow 畫 icon（藍→綠漸層進度環＋線尾圓環�
 ```
 cfg        hire 'YYYY-MM-DD' · salary(固定月薪，實拿) · allowance(每日出勤津貼) · otBase(加班費基準月薪，選填，0=用 salary) · start/end 'HH:MM' · lunchStart · lunchMin · workdays [0-6]
            holidays [日期] · holNames {日期:名稱，額外休息日的自訂名稱} · typhoonPaid · payday 1-31(0=不顯示) · payTime 'HH:MM' · payOfPrev(發的是上個月薪水) · hide · bonusMonths · bonusProrate
-overrides  { 'YYYY-MM-DD': 'work'|'off'|'annual'|'bereave'|'paid'|'sick'|'personal'|'typhoon' }   只存「跟預設不同」的日子
+overrides  { 'YYYY-MM-DD': 'work'|'off'|'annual'|'bereave'|'paid'|'sick'|'personal'|'typhoon' 或 '假別:小時'（如 'personal:4.5'＝只請 4.5 小時） }   只存「跟預設不同」的日子
 ot         { 'YYYY-MM-DD': 小時 }
 targets    [{ id, label, date, guess }]   年終倒數；guess=true 代表還是我們猜的日期，使用者改過日期就變 false
 poop       { start: ms|null, log: [{ t, s秒, e金額, paid }] }
@@ -64,6 +64,15 @@ ui         { tab, month, lv:{type,from,to} }   lv 是「登記請假」表單的
 | typhoon | 颱風假 | 依設定 `cfg.typhoonPaid`（預設照給，可改不給薪） | 無 |
 
 `earner().parts` 用 `ratio` 乘上日薪。事假／病假的扣薪是估算（固定月薪 ÷ 當月領薪日數），公司若以月薪 ÷ 30 計算會有些許出入。班表分頁下方的「登記請假」可一次填一段日期（`ACT.lvApply`，只會填「預定要上班」的日子），並列出合併後的請假紀錄，可整段刪除。舊資料裡的 `sick` 原本標示為「請假」且當全薪，現在是「病假」半薪。
+
+### 只請幾個小時（部分時數請假）
+
+`overrides` 的值可寫成 `'假別:小時'`（`L.mkOv` / `L.parseOv`），例如事假 13:00~17:30 ＝ `'personal:4.5'`。刻意編進同一個字串而不是另開欄位，這樣雲端同步（`overrides` 逐格合併）完全不用改。
+- `L.dayInfo` 對這種日子回傳 `type:'work'`（有去上班，所以仍算上班日、日薪分母與上班天數不變）加上 `part:{t,h}`；`h` ≥ 一天標準工時（`L.dayHours`＝上下班扣午休）就當整天請假；非預設上班日（週末、假日）上的部分請假不成立（當休息）。
+- 薪水（`earner().parts`）：上班的時數照給＋請假的時數乘假別比例；出勤津貼按實際上班的比例給（`(H−h)/H`，是估算，公司若整天給或整天不給要再調）。今天的即時薪資用同一個比例攤在工作秒數上（不區分請的是上午還是下午）。
+- `L.rangeHours(cfg, '13:00', '17:30')`：請假時段 → 小時（夾在上班時間內、扣午休、以 0.5 小時為單位），登記請假表單與點日期的面板都能填「時段」自動換算。
+- 特休只請幾小時：`leavePeriod().used` 按 `h / 一天工時` 累計（可能是小數）。
+- UI：班表分頁「登記請假」有「請幾小時 / 時段」欄位（空白＝整天）；點日期的面板有「只請幾個小時」區塊（`ACT.partApply`）；日曆格顯示 `事4.5h`（`.day.part`）。
 
 ### 假日清單 vs 請假
 

@@ -140,6 +140,27 @@ t('病假、事假、特休各自記錄；特休會計入特休用量', () => {
   assert.match(a.view(), /特休（勞基法/);
 });
 
+t('只請幾小時：登記事假 13:00~17:30 ＝ 4.5 小時、日曆標示、可刪除；小時填錯有提示', () => {
+  const a = boot({ cfg, ui: { tab: 'cal', month: '2026-11' } });
+  a.change('ui.lv.type', 'personal'); a.change('ui.lv.from', '2026-11-27');
+  a.change('ui.lv.t1', '13:00');
+  a.click('lvApply'); assert.match(a.toast(), /請假時段/);                       // 只填一格
+  a.change('ui.lv.t2', '17:30');
+  assert.match(a.view(), /<b>4\.5<\/b> 小時/);                                    // 即時顯示換算結果
+  a.click('lvApply');
+  assert.match(a.toast(), /已登記 1 天，每天事假 4\.5 小時/);
+  assert.deepEqual(a.saved().overrides, { '2026-11-27': 'personal:4.5' });
+  assert.match(a.view(), /事假 4\.5 小時/);                                       // 請假紀錄摘要
+  const cell = (a.view().match(/<button class="day ([^"]*)" data-act="day" data-ds="2026-11-27">[\s\S]*?<\/button>/) || [])[0] || '';
+  assert.match(cell, /class="day work[^"]*part/); assert.match(cell, /事4\.5h/);
+  a.change('ui.lv.type', 'sick'); a.change('ui.lv.from', '2026-11-26'); a.change('ui.lv.hours', '-1');
+  a.click('lvApply'); assert.match(a.toast(), /大於 0/);
+  a.change('ui.lv.hours', '2');
+  a.click('lvApply'); assert.deepEqual(a.saved().overrides, { '2026-11-26': 'sick:2', '2026-11-27': 'personal:4.5' });
+  a.click('lvDel', { first: '2026-11-27', last: '2026-11-27', t: 'personal:4.5' });
+  assert.deepEqual(a.saved().overrides, { '2026-11-26': 'sick:2' });
+});
+
 t('雲端卡片：沒登入時顯示登入表單與建表 SQL；雲端元件載不到也不影響使用', () => {
   const a = boot({ cfg, ui: { tab: 'set' } });                       // 沒有 supabase
   assert.match(a.view(), /雲端同步/); assert.match(a.view(), /cloud-email/); assert.match(a.view(), /create table if not exists public\.workpulse/);
